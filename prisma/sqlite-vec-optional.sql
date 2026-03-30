@@ -1,0 +1,10 @@
+-- Optional sqlite-vec index bootstrap (run only if vec0 module is available).
+-- This project enables sqlite-vec at runtime with automatic fallback to cosine.
+--
+-- Example shape:
+-- CREATE VIRTUAL TABLE IF NOT EXISTS chunk_embedding_vec USING vec0(
+--   chunk_embedding_id TEXT PRIMARY KEY,
+--   document_id TEXT,
+--   chunk_id TEXT,
+--   embedding float[1536]
+-- );

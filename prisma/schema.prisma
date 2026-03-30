@@ -1,0 +1,288 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum DocumentStatus {
+  UPLOADED
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum PipelineRunStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum PipelinePhase {
+  UPLOAD
+  PARSE
+  CHUNK
+  EMBED
+  INDEX
+  READY
+}
+
+enum PipelineStepStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum VisualAssetType {
+  EMBEDDED
+  PAGE_SNAPSHOT
+}
+
+enum EmbeddingStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+model Document {
+  id           String         @id @default(cuid())
+  publicId     String         @unique
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  sha256       String
+  storagePath  String
+  status       DocumentStatus @default(UPLOADED)
+  pageCount    Int?
+  chunkCount   Int            @default(0)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  pipelineRuns PipelineRun[]
+  pages        Page[]
+  visualAssets VisualAsset[]
+  chunks       Chunk[]
+  questions    Question[]
+}
+
+model PipelineRun {
+  id           String            @id @default(cuid())
+  documentId   String
+  status       PipelineRunStatus @default(PENDING)
+  startedAt    DateTime?
+  finishedAt   DateTime?
+  durationMs   Int?
+  errorCode    String?
+  errorMessage String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  document Document       @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  steps    PipelineStep[]
+
+  @@index([documentId, createdAt])
+}
+
+model PipelineStep {
+  id           String             @id @default(cuid())
+  pipelineRunId String
+  phase        PipelinePhase
+  status       PipelineStepStatus @default(PENDING)
+  startedAt    DateTime?
+  finishedAt   DateTime?
+  durationMs   Int?
+  metadata     Json?
+  errorMessage String?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  pipelineRun PipelineRun @relation(fields: [pipelineRunId], references: [id], onDelete: Cascade)
+
+  @@unique([pipelineRunId, phase])
+  @@index([pipelineRunId, phase, status])
+}
+
+model Page {
+  id            String   @id @default(cuid())
+  documentId    String
+  pageNumber    Int
+  textContent   String
+  charCount     Int
+  tokenEstimate Int
+  metadata      Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  document     Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  visualAssets VisualAsset[]
+
+  @@unique([documentId, pageNumber])
+  @@index([documentId, pageNumber])
+}
+
+model VisualAsset {
+  id          String          @id @default(cuid())
+  documentId  String
+  pageId      String?
+  pageNumber  Int
+  type        VisualAssetType
+  storagePath String?
+  width       Int?
+  height      Int?
+  bbox        Json?
+  sha256      String?
+  metadata    Json?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  document Document         @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  page     Page?            @relation(fields: [pageId], references: [id], onDelete: SetNull)
+  embedding VisualAssetEmbedding?
+  links    ChunkVisualLink[]
+  evidence AnswerEvidence[]
+
+  @@index([documentId, pageNumber])
+}
+
+model VisualAssetEmbedding {
+  id            String   @id @default(cuid())
+  visualAssetId String   @unique
+  model         String
+  dimension     Int
+  vectorJson    Json
+  norm          Float
+  version       String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  visualAsset VisualAsset @relation(fields: [visualAssetId], references: [id], onDelete: Cascade)
+
+  @@index([model, dimension])
+}
+
+model Chunk {
+  id             String          @id @default(cuid())
+  documentId     String
+  order          Int
+  pageStart      Int
+  pageEnd        Int
+  textContent    String
+  sectionTitle   String?
+  positionHint   Json?
+  tokenCount     Int
+  embeddingStatus EmbeddingStatus @default(PENDING)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  document      Document          @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  embedding     ChunkEmbedding?
+  visualLinks   ChunkVisualLink[]
+  retrievalHits RetrievalHit[]
+  evidence      AnswerEvidence[]
+
+  @@unique([documentId, order])
+  @@index([documentId, pageStart, pageEnd])
+}
+
+model ChunkVisualLink {
+  chunkId       String
+  visualAssetId String
+  score         Float
+  reason        String
+  createdAt     DateTime @default(now())
+
+  chunk       Chunk       @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+  visualAsset VisualAsset @relation(fields: [visualAssetId], references: [id], onDelete: Cascade)
+
+  @@id([chunkId, visualAssetId])
+}
+
+model ChunkEmbedding {
+  id         String   @id @default(cuid())
+  chunkId    String   @unique
+  model      String
+  dimension  Int
+  vectorJson Json
+  vectorBlob Bytes?
+  norm       Float
+  version    String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  chunk Chunk @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+
+  @@index([model, dimension])
+}
+
+model Question {
+  id           String   @id @default(cuid())
+  documentId   String
+  questionText String
+  queryEmbedding Json?
+  topK         Int
+  minScore     Float
+  askedAt      DateTime @default(now())
+  startedAt    DateTime?
+  endedAt      DateTime?
+  durationMs   Int?
+
+  document     Document      @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  retrievalHits RetrievalHit[]
+  groundedAnswer GroundedAnswer?
+
+  @@index([documentId, askedAt])
+}
+
+model RetrievalHit {
+  id           String   @id @default(cuid())
+  questionId   String
+  chunkId      String
+  rank         Int
+  vectorScore  Float
+  lexicalScore Float
+  finalScore   Float
+  createdAt    DateTime @default(now())
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  chunk    Chunk    @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+
+  @@index([questionId, rank])
+  @@index([chunkId, finalScore])
+}
+
+model GroundedAnswer {
+  id                 String   @id @default(cuid())
+  questionId         String   @unique
+  answerText         String
+  confidence         Float
+  notFoundInDocument Boolean
+  model              String
+  promptVersion      String
+  rawJson            Json
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  question  Question         @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  evidences AnswerEvidence[]
+}
+
+model AnswerEvidence {
+  id               String   @id @default(cuid())
+  groundedAnswerId String
+  chunkId          String
+  visualAssetId    String?
+  quote            String
+  page             Int
+  score            Float
+  createdAt        DateTime @default(now())
+
+  groundedAnswer GroundedAnswer @relation(fields: [groundedAnswerId], references: [id], onDelete: Cascade)
+  chunk         Chunk         @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+  visualAsset   VisualAsset?  @relation(fields: [visualAssetId], references: [id], onDelete: SetNull)
+
+  @@index([groundedAnswerId, page])
+}
